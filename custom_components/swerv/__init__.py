@@ -8,9 +8,10 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.device_registry import DeviceEntry
 
 from .api import SwervApiClient
-from .const import CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL
+from .const import CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL, DOMAIN
 from .coordinator import SwervDataUpdateCoordinator
 
 SwervConfigEntry: TypeAlias = ConfigEntry[SwervDataUpdateCoordinator]
@@ -36,8 +37,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: SwervConfigEntry) -> boo
     await coordinator.async_config_entry_first_refresh()
 
     entry.runtime_data = coordinator
-    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
-
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
@@ -51,6 +50,15 @@ async def async_unload_entry(hass: HomeAssistant, entry: SwervConfigEntry) -> bo
     return unload_ok
 
 
-async def _async_update_listener(hass: HomeAssistant, entry: SwervConfigEntry) -> None:
-    """Reload the integration when options change."""
-    await hass.config_entries.async_reload(entry.entry_id)
+async def async_remove_config_entry_device(
+    hass: HomeAssistant,
+    config_entry: SwervConfigEntry,
+    device_entry: DeviceEntry,
+) -> bool:
+    """Allow removing devices that are no longer present on the account."""
+    coordinator = config_entry.runtime_data
+    active_ids = set(coordinator.data or {})
+    return not any(
+        identifier[0] == DOMAIN and identifier[1] in active_ids
+        for identifier in device_entry.identifiers
+    )

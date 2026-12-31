@@ -9,9 +9,8 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
 )
 from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .coordinator import SwervDataUpdateCoordinator
 from .entity import SwervEntity
@@ -27,10 +26,20 @@ async def async_setup_entry(
 ) -> None:
     """Set up SWERV Air binary sensor entities from a config entry."""
     coordinator = entry.runtime_data
-    async_add_entities(
-        SwervOnlineBinarySensor(coordinator, device_id)
-        for device_id in coordinator.data
-    )
+    known_devices: set[str] = set()
+
+    @callback
+    def _async_add_new_devices() -> None:
+        new_entities: list[SwervOnlineBinarySensor] = []
+        for device_id in coordinator.data or {}:
+            if device_id not in known_devices:
+                known_devices.add(device_id)
+                new_entities.append(SwervOnlineBinarySensor(coordinator, device_id))
+        if new_entities:
+            async_add_entities(new_entities)
+
+    _async_add_new_devices()
+    entry.async_on_unload(coordinator.async_add_listener(_async_add_new_devices))
 
 
 class SwervOnlineBinarySensor(SwervEntity, BinarySensorEntity):
@@ -51,7 +60,7 @@ class SwervOnlineBinarySensor(SwervEntity, BinarySensorEntity):
     @property
     def available(self) -> bool:
         """Stay available when the unit itself is offline so state reports disconnected."""
-        return CoordinatorEntity.available.fget(self) and self.device_state is not None
+        return self.coordinator.last_update_success and self.device_state is not None
 
     @property
     def is_on(self) -> bool | None:

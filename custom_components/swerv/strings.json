@@ -111,6 +111,9 @@
       },
       "humidity_instantaneous": {
         "name": "Humidity (instantaneous)"
+      },
+      "ui_firmware": {
+        "name": "Display firmware"
       }
     },
     "binary_sensor": {

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
-
 import pytest
 
 from custom_components.swerv.api import (
@@ -105,56 +103,29 @@ def test_missing_telemetry_returns_none() -> None:
     assert state.ui_firmware_version == "0.11.0"
 
 
-def test_pending_command_overlays_stale_telemetry() -> None:
-    cmd_time = datetime(2026, 12, 31, 2, 0, 10, tzinfo=timezone.utc)
-    state = _make_state(
-        {"mode": MODE_ERV, "speed": 30, "speed_ceiling": 30},
-        timestamp="2026-12-31T02:00:05+00:00",
-    )
-    overlaid = state.with_pending_command(
-        cmd_time,
-        MODE_AUTO,
-        75,
-        ttl_seconds=15.0,
-        now=cmd_time + timedelta(seconds=5),
-    )
+def test_matches_command_auto_and_manual() -> None:
+    auto_state = _make_state({"mode": MODE_AUTO, "speed": 25, "speed_ceiling": 75})
+    assert auto_state.matches_command(MODE_AUTO, 75) is True
+    assert auto_state.matches_command(MODE_AUTO, 50) is False
+    assert auto_state.matches_command(MODE_ERV, 25) is False
+
+    auto_off = _make_state({"mode": MODE_AUTO, "speed": 0, "speed_ceiling": 0})
+    assert auto_off.matches_command(MODE_AUTO, 0) is True
+
+    auto_stale_ceiling = _make_state({"mode": MODE_AUTO, "speed": 0, "speed_ceiling": 70})
+    assert auto_stale_ceiling.matches_command(MODE_AUTO, 0) is False
+
+    manual_state = _make_state({"mode": MODE_ERV, "speed": 40, "speed_ceiling": 40})
+    assert manual_state.matches_command(MODE_ERV, 40) is True
+    assert manual_state.matches_command(MODE_ERV, 60) is False
+
+
+def test_with_command_overlay_preserves_auto_live_speed() -> None:
+    state = _make_state({"mode": MODE_ERV, "speed": 30, "speed_ceiling": 30})
+    overlaid = state.with_command_overlay(MODE_AUTO, 75)
     assert overlaid.mode == MODE_AUTO
     assert overlaid.speed_ceiling == 75
     assert overlaid.target_percentage == 75
     assert overlaid.is_on is True
-    # Original live speed retained when setting non-zero Auto ceiling.
     assert overlaid.live_speed == 30
-
-
-def test_pending_command_ignored_when_telemetry_is_newer() -> None:
-    cmd_time = datetime(2026, 12, 31, 2, 0, 10, tzinfo=timezone.utc)
-    state = _make_state(
-        {"mode": MODE_DUAL_ERV, "speed": 45, "speed_ceiling": 45},
-        timestamp="2026-12-31T02:00:12+00:00",
-    )
-    result = state.with_pending_command(
-        cmd_time,
-        MODE_OUT,
-        80,
-        ttl_seconds=15.0,
-        now=cmd_time + timedelta(seconds=5),
-    )
-    assert result.mode == MODE_DUAL_ERV
-    assert result.target_percentage == 45
-
-
-def test_pending_command_ignored_after_ttl() -> None:
-    cmd_time = datetime(2026, 12, 31, 2, 0, 10, tzinfo=timezone.utc)
-    state = _make_state(
-        {"mode": MODE_ERV, "speed": 30, "speed_ceiling": 30},
-        timestamp="2026-12-31T02:00:05+00:00",
-    )
-    result = state.with_pending_command(
-        cmd_time,
-        MODE_OUT,
-        80,
-        ttl_seconds=15.0,
-        now=cmd_time + timedelta(seconds=20),
-    )
-    assert result.mode == MODE_ERV
-    assert result.target_percentage == 30
+    assert overlaid.telemetry_stale is False

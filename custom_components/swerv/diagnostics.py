@@ -18,6 +18,7 @@ TO_REDACT = {
     "refresh_token",
     "email",
     "password",
+    "name",
 }
 
 
@@ -29,27 +30,31 @@ async def async_get_config_entry_diagnostics(
     devices: list[dict[str, Any]] = []
     for state in (coordinator.data or {}).values():
         devices.append(
-            {
-                "name": state.device.name,
-                "online": state.online,
-                "versions": state.status.versions if state.status else {},
-                "last_seen_online": (
-                    state.status.last_seen_online.isoformat()
-                    if state.status and state.status.last_seen_online
-                    else None
-                ),
-                "last_report": (
-                    state.status.last_report.isoformat()
-                    if state.status and state.status.last_report
-                    else None
-                ),
-                "telemetry_time": (
-                    state.telemetry.timestamp.isoformat()
-                    if state.telemetry and state.telemetry.timestamp
-                    else None
-                ),
-                "telemetry_data": state.telemetry.data if state.telemetry else {},
-            }
+            async_redact_data(
+                {
+                    "name": state.device.name,
+                    "online": state.online,
+                    "telemetry_stale": state.telemetry_stale,
+                    "versions": state.status.versions if state.status else {},
+                    "last_seen_online": (
+                        state.status.last_seen_online.isoformat()
+                        if state.status and state.status.last_seen_online
+                        else None
+                    ),
+                    "last_report": (
+                        state.status.last_report.isoformat()
+                        if state.status and state.status.last_report
+                        else None
+                    ),
+                    "telemetry_time": (
+                        state.telemetry.timestamp.isoformat()
+                        if state.telemetry and state.telemetry.timestamp
+                        else None
+                    ),
+                    "telemetry_data": state.telemetry.data if state.telemetry else {},
+                },
+                TO_REDACT,
+            )
         )
 
     return {

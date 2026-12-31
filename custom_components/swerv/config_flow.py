@@ -11,7 +11,7 @@ from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
-    OptionsFlow,
+    OptionsFlowWithReload,
 )
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import callback
@@ -47,9 +47,7 @@ STEP_USER_DATA_SCHEMA = vol.Schema(
 )
 
 
-async def _async_validate_credentials(
-    hass, email: str, password: str
-) -> str:
+async def _async_validate_credentials(hass, email: str, password: str) -> str:
     """Validate email/password against SWERV cloud and return Supabase user ID."""
     session = async_get_clientsession(hass)
     client = SwervApiClient(session, email, password)
@@ -185,8 +183,8 @@ class SwervConfigFlow(ConfigFlow, domain=DOMAIN):
         return SwervOptionsFlow()
 
 
-class SwervOptionsFlow(OptionsFlow):
-    """Handle options for SWERV Air."""
+class SwervOptionsFlow(OptionsFlowWithReload):
+    """Handle options for SWERV Air, automatically reloading on save."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None

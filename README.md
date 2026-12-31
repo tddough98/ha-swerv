@@ -10,22 +10,26 @@ Unofficial Home Assistant custom integration for the [SWERV](https://swervair.co
   - Turn on and off
   - Speed control (`0–100%` in `5%` steps; in **Auto** mode, this sets the maximum speed limit)
   - Preset modes: **Auto**, **ERV**, **Dual ERV**, **In**, and **Out**
-  - Extra attributes for live fan speed, speed limit, airflow direction, and fan RPMs
-- **Sensors:**
+- **Sensors (enabled by default):**
   - CO2 (`indoor_co2`, ppm)
-  - CO2 (instantaneous) (`indoor_co2_inst`, ppm)
   - Humidity (`indoor_rh`, `%`)
   - Temperature (`indoor_temp`, `°C`, automatically converted to your HA unit system)
   - Fan speed (`%`)
-  - Diagnostic sensors: speed limit (`%`), Fan 1 RPM, Fan 3 RPM, airflow direction, Thermistors 1–4 (`°C`), CO2 peak (`ppm`)
-  - Diagnostic sensors (disabled by default): CO2 FRC offset (`ppm`), Humidity (instantaneous) (`%`)
+  - Speed limit (`%`, diagnostic)
+- **Diagnostic sensors (disabled by default — enable in the entity registry if needed):**
+  - CO2 (instantaneous) (`ppm`), CO2 peak (`ppm`), CO2 FRC offset (`ppm`)
+  - Humidity (instantaneous) (`%`)
+  - Fan 1 RPM, Fan 3 RPM, Airflow direction
+  - Thermistors 1–4 (`°C`)
+  - Display firmware version
 - **Binary sensor:**
   - Connectivity (reports whether the unit is online in SWERV's cloud)
 
 ## Requirements
 
+- Home Assistant `2025.8.0` or newer.
 - A SWERV Window ERV paired with the **SWERV-Air** mobile app.
-- An **email and password** account in the SWERV-Air app. Accounts that use Sign in with Apple or Google cannot log in headlessly from Home Assistant, because Supabase rotates refresh tokens on every refresh.
+- An **email and password** account in the SWERV-Air app. Sign in with Apple and Google Sign-In accounts are not currently supported.
 
 ## Installation
 
@@ -47,7 +51,7 @@ Copy `custom_components/swerv` into your Home Assistant `config/custom_component
 
 ### Options
 
-Open **Configure** on the SWERV Air integration entry to adjust the polling interval (default `30` seconds, range `10–300` seconds).
+Open **Configure** on the SWERV Air integration entry to adjust the polling interval (default `30` seconds, range `30–300` seconds). Online status is refreshed every `120` seconds and the account device list every `10` minutes.
 
 ## How Mode and Speed Work
 
@@ -63,10 +67,10 @@ Setting fan speed to `0%` (or calling `fan.turn_off`) stops the unit while prese
 
 ## Development
 
-Run the unit tests locally:
+Run the test suite locally:
 
 ```bash
-uv run --with pytest --with pytest-asyncio --with aiohttp pytest tests -v
+uv run --no-project --python 3.13 --with pytest-homeassistant-custom-component pytest tests -v
 ```
 
 ## License

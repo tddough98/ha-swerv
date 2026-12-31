@@ -20,21 +20,29 @@ from .const import (
     TOKEN_REFRESH_MARGIN_SECONDS,
 )
 
+_CREDENTIAL_ERROR_CODES = frozenset(
+    {"invalid_credentials", "invalid_grant", "email_not_confirmed"}
+)
+
 
 class SwervError(Exception):
     """Base exception for SWERV Air API errors."""
 
 
 class SwervAuthError(SwervError):
-    """Authentication or authorization error."""
+    """Rejected account credentials during password authentication."""
 
 
 class SwervConnectionError(SwervError):
-    """Network, timeout, or upstream server error."""
+    """Network, timeout, rate limit, or upstream server error."""
 
 
 class SwervApiError(SwervError):
-    """Unexpected API response or error status."""
+    """Unexpected API response or non-credential error status."""
+
+
+class SwervForbiddenError(SwervApiError):
+    """Access denied (HTTP 403) on a data or command endpoint."""
 
 
 def parse_iso_timestamp(value: str | None) -> datetime | None:
@@ -71,6 +79,19 @@ def _as_float(value: Any) -> float | None:
         return float(value)
     except (TypeError, ValueError):
         return None
+
+
+def _is_credential_rejection(status: int, data: dict[str, Any]) -> bool:
+    """Return True if a password-grant error indicates rejected credentials."""
+    if status in (401, 403):
+        return True
+    if status != 400:
+        return False
+    code = str(data.get("error_code") or data.get("error") or "").lower()
+    if code in _CREDENTIAL_ERROR_CODES:
+        return True
+    message = str(data.get("error_description") or data.get("msg") or "").lower()
+    return "invalid login credentials" in message
 
 
 @dataclass(frozen=True)
@@ -158,6 +179,7 @@ class SwervDeviceState:
     device: SwervDeviceInfo
     status: SwervDeviceStatus | None
     telemetry: SwervTelemetry | None
+    telemetry_stale: bool = False
 
     @property
     def golioth_device_id(self) -> str:
@@ -248,27 +270,28 @@ class SwervDeviceState:
             return None
         return str(value)
 
-    def with_pending_command(
-        self,
-        command_time: datetime,
-        mode: int,
-        speed: int,
-        ttl_seconds: float,
-        now: datetime | None = None,
-    ) -> SwervDeviceState:
-        """Overlay a pending command if telemetry is missing or predates it."""
-        current = now or datetime.now(timezone.utc)
-        if (current - command_time).total_seconds() > ttl_seconds:
-            return self
-        if self.telemetry is not None and self.telemetry.timestamp is not None:
-            if self.telemetry.timestamp > command_time:
-                return self
+    def matches_command(self, mode: int, speed: int) -> bool:
+        """Return True if raw telemetry reflects the requested mode and speed."""
+        if self.telemetry is None or self.mode != mode:
+            return False
+        if mode == MODE_AUTO:
+            if speed > 0:
+                return self.speed_ceiling == speed
+            return self.live_speed == 0 and self.speed_ceiling in (0, None)
+        return self.live_speed == speed
+
+    def with_command_overlay(self, mode: int, speed: int) -> SwervDeviceState:
+        """Return a copy overlaying a pending desired command over telemetry."""
         base_telemetry = self.telemetry or SwervTelemetry(
             golioth_device_id=self.golioth_device_id,
             timestamp=None,
             data={},
         )
-        return replace(self, telemetry=base_telemetry.with_override(mode, speed))
+        return replace(
+            self,
+            telemetry=base_telemetry.with_override(mode, speed),
+            telemetry_stale=False,
+        )
 
 
 class SwervApiClient:
@@ -293,7 +316,7 @@ class SwervApiClient:
 
         self._access_token: str | None = None
         self._refresh_token: str | None = None
-        self._expires_at: float = 0.0
+        self._expires_at_mono: float = 0.0
         self._user_id: str | None = None
         self._auth_lock = asyncio.Lock()
 
@@ -311,19 +334,20 @@ class SwervApiClient:
     def _store_session(self, payload: dict[str, Any]) -> str:
         access_token = payload.get("access_token")
         if not access_token:
-            raise SwervAuthError("Authentication response missing access_token")
+            raise SwervApiError("Authentication response missing access_token")
         self._access_token = str(access_token)
         refresh_token = payload.get("refresh_token")
         if refresh_token:
             self._refresh_token = str(refresh_token)
-        expires_at = payload.get("expires_at")
         expires_in = payload.get("expires_in")
-        if isinstance(expires_at, (int, float)):
-            self._expires_at = float(expires_at)
-        elif isinstance(expires_in, (int, float)):
-            self._expires_at = time.time() + float(expires_in)
+        expires_at = payload.get("expires_at")
+        if isinstance(expires_in, (int, float)):
+            ttl = max(0.0, float(expires_in))
+        elif isinstance(expires_at, (int, float)):
+            ttl = max(0.0, float(expires_at) - time.time())
         else:
-            self._expires_at = time.time() + 3600.0
+            ttl = 3600.0
+        self._expires_at_mono = time.monotonic() + ttl
         user = payload.get("user")
         if isinstance(user, dict) and user.get("id"):
             self._user_id = str(user["id"])
@@ -356,41 +380,56 @@ class SwervApiClient:
         except (aiohttp.ClientError, asyncio.TimeoutError) as err:
             raise SwervConnectionError(f"Failed to reach SWERV auth service: {err}") from err
 
+    async def _async_password_login_locked(self) -> str:
+        """Perform password grant login while holding _auth_lock."""
+        status, data = await self._async_token_request(
+            "password",
+            {"email": self._email, "password": self._password},
+        )
+        if _is_credential_rejection(status, data):
+            message = data.get("error_description") or data.get("msg") or "Invalid credentials"
+            raise SwervAuthError(str(message))
+        if status == 429 or status >= 500:
+            raise SwervConnectionError(f"SWERV auth service unavailable ({status})")
+        if status != 200:
+            message = data.get("error_description") or data.get("msg") or f"status {status}"
+            raise SwervApiError(f"Unexpected SWERV auth error: {message}")
+        return self._store_session(data)
+
     async def async_login(self) -> str:
         """Sign in with email and password and return the Supabase user ID."""
         async with self._auth_lock:
-            status, data = await self._async_token_request(
-                "password",
-                {"email": self._email, "password": self._password},
-            )
-            if status in (400, 401, 403):
-                message = data.get("error_description") or data.get("msg") or "Invalid credentials"
-                raise SwervAuthError(str(message))
-            if status >= 500:
-                raise SwervConnectionError(f"SWERV auth service error ({status})")
-            if status != 200:
-                raise SwervApiError(f"Unexpected SWERV auth status ({status})")
-            self._store_session(data)
+            await self._async_password_login_locked()
             if not self._user_id:
-                raise SwervAuthError("Authentication response missing user id")
+                raise SwervApiError("Authentication response missing user id")
             return self._user_id
 
-    async def async_ensure_token(self, force_refresh: bool = False) -> str:
-        """Return a valid access token, refreshing or re-logging in as needed."""
-        now = time.time()
+    async def async_ensure_token(self, failed_token: str | None = None) -> str:
+        """Return a valid access token, refreshing or re-logging in as needed.
+
+        Passing ``failed_token`` handles concurrent 401 responses: if another
+        coroutine already replaced the token, the new token is returned without
+        issuing another refresh call.
+        """
         if (
-            not force_refresh
+            failed_token is None
             and self._access_token is not None
-            and now < self._expires_at - TOKEN_REFRESH_MARGIN_SECONDS
+            and time.monotonic() < self._expires_at_mono - TOKEN_REFRESH_MARGIN_SECONDS
         ):
             return self._access_token
 
         async with self._auth_lock:
-            now = time.time()
             if (
-                not force_refresh
+                failed_token is not None
                 and self._access_token is not None
-                and now < self._expires_at - TOKEN_REFRESH_MARGIN_SECONDS
+                and self._access_token != failed_token
+            ):
+                return self._access_token
+
+            if (
+                failed_token is None
+                and self._access_token is not None
+                and time.monotonic() < self._expires_at_mono - TOKEN_REFRESH_MARGIN_SECONDS
             ):
                 return self._access_token
 
@@ -401,24 +440,17 @@ class SwervApiClient:
                 )
                 if status == 200:
                     return self._store_session(data)
-                if status >= 500:
-                    raise SwervConnectionError(f"SWERV auth service error ({status})")
-                # 400/401/403 means the refresh token expired or was rotated; fall back to login.
-                self._refresh_token = None
-                self._access_token = None
+                if status == 429 or status >= 500:
+                    # Keep the refresh token on transient/rate-limit errors.
+                    raise SwervConnectionError(f"SWERV auth refresh unavailable ({status})")
+                if status in (400, 401, 403):
+                    # Refresh token expired or rotated; fall back to password login.
+                    self._refresh_token = None
+                    self._access_token = None
+                else:
+                    raise SwervApiError(f"Unexpected SWERV refresh status ({status})")
 
-            status, data = await self._async_token_request(
-                "password",
-                {"email": self._email, "password": self._password},
-            )
-            if status in (400, 401, 403):
-                message = data.get("error_description") or data.get("msg") or "Invalid credentials"
-                raise SwervAuthError(str(message))
-            if status >= 500:
-                raise SwervConnectionError(f"SWERV auth service error ({status})")
-            if status != 200:
-                raise SwervApiError(f"Unexpected SWERV auth status ({status})")
-            return self._store_session(data)
+            return await self._async_password_login_locked()
 
     async def _async_request(
         self,
@@ -429,7 +461,7 @@ class SwervApiClient:
         extra_headers: dict[str, str] | None = None,
         retry_auth: bool = True,
     ) -> Any:
-        token = await self.async_ensure_token(force_refresh=False)
+        token = await self.async_ensure_token()
         headers = {
             **self._base_headers(),
             "Authorization": f"Bearer {token}",
@@ -448,8 +480,8 @@ class SwervApiClient:
                 json=json_body,
                 timeout=self._timeout,
             ) as resp:
-                if resp.status in (401, 403) and retry_auth:
-                    await self.async_ensure_token(force_refresh=True)
+                if resp.status == 401 and retry_auth:
+                    await self.async_ensure_token(failed_token=token)
                     return await self._async_request(
                         method,
                         path,
@@ -457,9 +489,11 @@ class SwervApiClient:
                         extra_headers=extra_headers,
                         retry_auth=False,
                     )
-                if resp.status in (401, 403):
-                    raise SwervAuthError(f"Unauthorized request to {path} ({resp.status})")
-                if resp.status >= 500:
+                if resp.status == 401:
+                    raise SwervApiError(f"Unauthorized request to {path} after token refresh (401)")
+                if resp.status == 403:
+                    raise SwervForbiddenError(f"Forbidden request to {path} (403)")
+                if resp.status == 429 or resp.status >= 500:
                     raise SwervConnectionError(f"SWERV server error on {path} ({resp.status})")
                 if resp.status >= 400:
                     raise SwervApiError(f"SWERV API error on {path} ({resp.status})")

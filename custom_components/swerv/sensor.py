@@ -18,7 +18,7 @@ from homeassistant.const import (
     EntityCategory,
     UnitOfTemperature,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
@@ -52,6 +52,8 @@ SENSOR_DESCRIPTIONS: tuple[SwervSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.CO2,
         native_unit_of_measurement=CONCENTRATION_PARTS_PER_MILLION,
         state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
         value_fn=lambda state: state.get_int("indoor_co2_inst"),
     ),
     SwervSensorEntityDescription(
@@ -94,6 +96,7 @@ SENSOR_DESCRIPTIONS: tuple[SwervSensorEntityDescription, ...] = (
         native_unit_of_measurement="rpm",
         state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
         icon="mdi:fan",
         value_fn=lambda state: state.get_int("rpm1"),
     ),
@@ -103,6 +106,7 @@ SENSOR_DESCRIPTIONS: tuple[SwervSensorEntityDescription, ...] = (
         native_unit_of_measurement="rpm",
         state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
         icon="mdi:fan",
         value_fn=lambda state: state.get_int("rpm3"),
     ),
@@ -110,6 +114,7 @@ SENSOR_DESCRIPTIONS: tuple[SwervSensorEntityDescription, ...] = (
         key="airflow_direction",
         translation_key="airflow_direction",
         entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
         icon="mdi:swap-horizontal",
         value_fn=lambda state: state.get_str("dir"),
     ),
@@ -121,6 +126,7 @@ SENSOR_DESCRIPTIONS: tuple[SwervSensorEntityDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
         entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
         value_fn=lambda state: state.get_float("thermistor_1"),
     ),
     SwervSensorEntityDescription(
@@ -131,6 +137,7 @@ SENSOR_DESCRIPTIONS: tuple[SwervSensorEntityDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
         entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
         value_fn=lambda state: state.get_float("thermistor_2"),
     ),
     SwervSensorEntityDescription(
@@ -141,6 +148,7 @@ SENSOR_DESCRIPTIONS: tuple[SwervSensorEntityDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
         entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
         value_fn=lambda state: state.get_float("thermistor_3"),
     ),
     SwervSensorEntityDescription(
@@ -151,6 +159,7 @@ SENSOR_DESCRIPTIONS: tuple[SwervSensorEntityDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
         entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
         value_fn=lambda state: state.get_float("thermistor_4"),
     ),
     SwervSensorEntityDescription(
@@ -160,6 +169,7 @@ SENSOR_DESCRIPTIONS: tuple[SwervSensorEntityDescription, ...] = (
         native_unit_of_measurement=CONCENTRATION_PARTS_PER_MILLION,
         state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
         value_fn=lambda state: state.get_int("co2_peak"),
     ),
     SwervSensorEntityDescription(
@@ -180,6 +190,13 @@ SENSOR_DESCRIPTIONS: tuple[SwervSensorEntityDescription, ...] = (
         entity_registry_enabled_default=False,
         value_fn=lambda state: state.get_int("indoor_rh_inst"),
     ),
+    SwervSensorEntityDescription(
+        key="ui_firmware",
+        translation_key="ui_firmware",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        value_fn=lambda state: state.ui_firmware_version,
+    ),
 )
 
 
@@ -190,11 +207,23 @@ async def async_setup_entry(
 ) -> None:
     """Set up SWERV Air sensor entities from a config entry."""
     coordinator = entry.runtime_data
-    async_add_entities(
-        SwervSensor(coordinator, device_id, description)
-        for device_id in coordinator.data
-        for description in SENSOR_DESCRIPTIONS
-    )
+    known_devices: set[str] = set()
+
+    @callback
+    def _async_add_new_devices() -> None:
+        new_entities: list[SwervSensor] = []
+        for device_id in coordinator.data or {}:
+            if device_id not in known_devices:
+                known_devices.add(device_id)
+                new_entities.extend(
+                    SwervSensor(coordinator, device_id, description)
+                    for description in SENSOR_DESCRIPTIONS
+                )
+        if new_entities:
+            async_add_entities(new_entities)
+
+    _async_add_new_devices()
+    entry.async_on_unload(coordinator.async_add_listener(_async_add_new_devices))
 
 
 class SwervSensor(SwervEntity, SensorEntity):

@@ -36,18 +36,21 @@ class SwervEntity(CoordinatorEntity[SwervDataUpdateCoordinator]):
         state = self.device_state
         name = state.device.name if state is not None else "SWERV"
         sw_version = state.firmware_version if state is not None else None
-        hw_version = state.ui_firmware_version if state is not None else None
         return DeviceInfo(
             identifiers={(DOMAIN, self._golioth_device_id)},
             name=name,
             manufacturer=MANUFACTURER,
             model=MODEL,
             sw_version=sw_version,
-            hw_version=hw_version,
         )
 
     @property
     def available(self) -> bool:
-        """Return True if coordinator succeeded and device is not reported offline."""
+        """Return True if coordinator succeeded, device is online, and telemetry is fresh."""
         state = self.device_state
-        return super().available and state is not None and state.online is not False
+        return (
+            super().available
+            and state is not None
+            and state.online is not False
+            and not state.telemetry_stale
+        )
