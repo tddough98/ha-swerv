@@ -1,0 +1,55 @@
+"""Constants for the SWERV Air integration."""
+
+from __future__ import annotations
+
+DOMAIN = "swerv"
+MANUFACTURER = "SWERV Air"
+MODEL = "SWERV Window ERV"
+
+SUPABASE_URL = "https://qkzwuimzxljyepinsfuz.supabase.co"
+SUPABASE_PUBLISHABLE_KEY = "sb_publishable_VRbjkhPR9NGkgI5RubwNuQ_yPBGC2J_"
+SUPABASE_API_VERSION = "2024-01-01"
+
+CONF_POLL_INTERVAL = "poll_interval"
+DEFAULT_POLL_INTERVAL = 30
+MIN_POLL_INTERVAL = 10
+MAX_POLL_INTERVAL = 300
+
+DEVICE_LIST_REFRESH_SECONDS = 600
+DEFAULT_TURN_ON_SPEED = 50
+PENDING_COMMAND_TTL_SECONDS = 15.0
+POST_COMMAND_REFRESH_DELAY = 12.0
+TOKEN_REFRESH_MARGIN_SECONDS = 120.0
+REQUEST_TIMEOUT_SECONDS = 15.0
+
+MODE_ERV = 0
+MODE_IN = 1
+MODE_OUT = 2
+MODE_DUAL_ERV = 3
+MODE_AUTO = 4
+
+PRESET_AUTO = "auto"
+PRESET_ERV = "erv"
+PRESET_DUAL_ERV = "dual_erv"
+PRESET_IN = "in"
+PRESET_OUT = "out"
+
+MODE_INT_TO_PRESET: dict[int, str] = {
+    MODE_ERV: PRESET_ERV,
+    MODE_IN: PRESET_IN,
+    MODE_OUT: PRESET_OUT,
+    MODE_DUAL_ERV: PRESET_DUAL_ERV,
+    MODE_AUTO: PRESET_AUTO,
+}
+
+PRESET_TO_MODE_INT: dict[str, int] = {
+    preset: mode for mode, preset in MODE_INT_TO_PRESET.items()
+}
+
+PRESET_MODES: list[str] = [
+    PRESET_AUTO,
+    PRESET_ERV,
+    PRESET_DUAL_ERV,
+    PRESET_IN,
+    PRESET_OUT,
+]

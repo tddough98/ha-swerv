@@ -1,0 +1,122 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to SWERV Air",
+        "description": "Sign in with the email address and password for your SWERV-Air app account.",
+        "data": {
+          "email": "Email",
+          "password": "Password"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate SWERV Air",
+        "description": "Enter the password for {email}.",
+        "data": {
+          "password": "Password"
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigure SWERV Air",
+        "description": "Update the email address and password for your SWERV-Air account.",
+        "data": {
+          "email": "Email",
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Unable to connect to the SWERV Air service. Try again later.",
+      "invalid_auth": "Invalid email or password.",
+      "unknown": "Unexpected error occurred."
+    },
+    "abort": {
+      "already_configured": "This SWERV Air account is already configured.",
+      "reauth_successful": "Re-authentication was successful.",
+      "reconfigure_successful": "Account details updated.",
+      "wrong_account": "The credentials belong to a different SWERV Air account."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "SWERV Air options",
+        "data": {
+          "poll_interval": "Polling interval (seconds)"
+        }
+      }
+    }
+  },
+  "entity": {
+    "fan": {
+      "erv": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "auto": "Auto",
+              "erv": "ERV",
+              "dual_erv": "Dual ERV",
+              "in": "In",
+              "out": "Out"
+            }
+          }
+        }
+      }
+    },
+    "sensor": {
+      "co2": {
+        "name": "CO2"
+      },
+      "co2_instantaneous": {
+        "name": "CO2 (instantaneous)"
+      },
+      "humidity": {
+        "name": "Humidity"
+      },
+      "temperature": {
+        "name": "Temperature"
+      },
+      "fan_speed": {
+        "name": "Fan speed"
+      },
+      "speed_ceiling": {
+        "name": "Speed limit"
+      },
+      "rpm1": {
+        "name": "Fan 1 RPM"
+      },
+      "rpm3": {
+        "name": "Fan 3 RPM"
+      },
+      "airflow_direction": {
+        "name": "Airflow direction"
+      },
+      "thermistor_1": {
+        "name": "Thermistor 1"
+      },
+      "thermistor_2": {
+        "name": "Thermistor 2"
+      },
+      "thermistor_3": {
+        "name": "Thermistor 3"
+      },
+      "thermistor_4": {
+        "name": "Thermistor 4"
+      },
+      "co2_peak": {
+        "name": "CO2 peak"
+      },
+      "co2_frc": {
+        "name": "CO2 FRC offset"
+      },
+      "humidity_instantaneous": {
+        "name": "Humidity (instantaneous)"
+      }
+    },
+    "binary_sensor": {
+      "connectivity": {
+        "name": "Connectivity"
+      }
+    }
+  }
+}

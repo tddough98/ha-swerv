@@ -1,0 +1,11 @@
+{
+  "domain": "swerv",
+  "name": "SWERV Air",
+  "codeowners": ["@tddough98"],
+  "config_flow": true,
+  "documentation": "https://github.com/tddough98/ha-swerv",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/tddough98/ha-swerv/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}
