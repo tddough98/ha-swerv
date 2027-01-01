@@ -13,11 +13,19 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import (
-    CONCENTRATION_PARTS_PER_MILLION,
     PERCENTAGE,
     EntityCategory,
     UnitOfTemperature,
 )
+
+try:
+    from homeassistant.const import UnitOfRatio
+
+    _PPM_UNIT = UnitOfRatio.PARTS_PER_MILLION
+except ImportError:
+    from homeassistant.const import CONCENTRATION_PARTS_PER_MILLION
+
+    _PPM_UNIT = CONCENTRATION_PARTS_PER_MILLION
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import StateType
@@ -42,7 +50,7 @@ SENSOR_DESCRIPTIONS: tuple[SwervSensorEntityDescription, ...] = (
         key="co2",
         translation_key="co2",
         device_class=SensorDeviceClass.CO2,
-        native_unit_of_measurement=CONCENTRATION_PARTS_PER_MILLION,
+        native_unit_of_measurement=_PPM_UNIT,
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda state: state.get_int("indoor_co2"),
     ),
@@ -50,7 +58,7 @@ SENSOR_DESCRIPTIONS: tuple[SwervSensorEntityDescription, ...] = (
         key="co2_instantaneous",
         translation_key="co2_instantaneous",
         device_class=SensorDeviceClass.CO2,
-        native_unit_of_measurement=CONCENTRATION_PARTS_PER_MILLION,
+        native_unit_of_measurement=_PPM_UNIT,
         state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
@@ -166,7 +174,7 @@ SENSOR_DESCRIPTIONS: tuple[SwervSensorEntityDescription, ...] = (
         key="co2_peak",
         translation_key="co2_peak",
         device_class=SensorDeviceClass.CO2,
-        native_unit_of_measurement=CONCENTRATION_PARTS_PER_MILLION,
+        native_unit_of_measurement=_PPM_UNIT,
         state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
@@ -175,7 +183,7 @@ SENSOR_DESCRIPTIONS: tuple[SwervSensorEntityDescription, ...] = (
     SwervSensorEntityDescription(
         key="co2_frc",
         translation_key="co2_frc",
-        native_unit_of_measurement=CONCENTRATION_PARTS_PER_MILLION,
+        native_unit_of_measurement=_PPM_UNIT,
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
         value_fn=lambda state: state.get_int("co2_frc"),

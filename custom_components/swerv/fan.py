@@ -90,6 +90,18 @@ class SwervFan(SwervEntity, FanEntity):
         super()._handle_coordinator_update()
 
     @property
+    def available(self) -> bool:
+        """Stay controllable when cloud status confirms online even if telemetry fails."""
+        state = self.device_state
+        if not super(SwervEntity, self).available or state is None:
+            return False
+        if state.online is False:
+            return False
+        if state.online is True:
+            return True
+        return not state.telemetry_stale
+
+    @property
     def is_on(self) -> bool | None:
         """Return True if the ERV is running."""
         state = self.device_state

@@ -41,10 +41,21 @@ async def async_get_config_entry_diagnostics(
                         if state.status and state.status.last_seen_online
                         else None
                     ),
+                    "last_seen_offline": (
+                        state.status.last_seen_offline.isoformat()
+                        if state.status and state.status.last_seen_offline
+                        else None
+                    ),
                     "last_report": (
                         state.status.last_report.isoformat()
                         if state.status and state.status.last_report
                         else None
+                    ),
+                    "consecutive_telemetry_failures": coordinator.get_consecutive_failures(
+                        state.golioth_device_id
+                    ),
+                    "last_telemetry_error": coordinator.get_last_telemetry_error(
+                        state.golioth_device_id
                     ),
                     "telemetry_time": (
                         state.telemetry.timestamp.isoformat()

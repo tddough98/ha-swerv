@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
+import json
 import time
 from typing import Any
 
@@ -92,6 +93,33 @@ def _is_credential_rejection(status: int, data: dict[str, Any]) -> bool:
         return True
     message = str(data.get("error_description") or data.get("msg") or "").lower()
     return "invalid login credentials" in message
+
+
+async def _async_read_error_detail(resp: aiohttp.ClientResponse) -> str:
+    """Read up to 512 bytes of an error response body and summarize safely."""
+    try:
+        raw = await resp.content.read(512)
+    except (aiohttp.ClientError, asyncio.TimeoutError):
+        return ""
+    if not raw:
+        return ""
+    text = raw.decode("utf-8", errors="replace").strip()
+    if not text:
+        return ""
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        parsed = None
+    if isinstance(parsed, dict):
+        for key in ("error", "message", "msg", "error_description"):
+            value = parsed.get(key)
+            if value:
+                text = str(value)
+                break
+    collapsed = " ".join(text.split())
+    if len(collapsed) > 160:
+        return collapsed[:157] + "..."
+    return collapsed
 
 
 @dataclass(frozen=True)
@@ -290,7 +318,7 @@ class SwervDeviceState:
         return replace(
             self,
             telemetry=base_telemetry.with_override(mode, speed),
-            telemetry_stale=False,
+            telemetry_stale=self.telemetry_stale,
         )
 
 
@@ -490,13 +518,25 @@ class SwervApiClient:
                         retry_auth=False,
                     )
                 if resp.status == 401:
-                    raise SwervApiError(f"Unauthorized request to {path} after token refresh (401)")
+                    detail = await _async_read_error_detail(resp)
+                    suffix = f": {detail}" if detail else ""
+                    raise SwervApiError(
+                        f"Unauthorized request to {path} after token refresh (401){suffix}"
+                    )
                 if resp.status == 403:
-                    raise SwervForbiddenError(f"Forbidden request to {path} (403)")
+                    detail = await _async_read_error_detail(resp)
+                    suffix = f": {detail}" if detail else ""
+                    raise SwervForbiddenError(f"Forbidden request to {path} (403){suffix}")
                 if resp.status == 429 or resp.status >= 500:
-                    raise SwervConnectionError(f"SWERV server error on {path} ({resp.status})")
+                    detail = await _async_read_error_detail(resp)
+                    suffix = f": {detail}" if detail else ""
+                    raise SwervConnectionError(
+                        f"SWERV server error on {path} ({resp.status}){suffix}"
+                    )
                 if resp.status >= 400:
-                    raise SwervApiError(f"SWERV API error on {path} ({resp.status})")
+                    detail = await _async_read_error_detail(resp)
+                    suffix = f": {detail}" if detail else ""
+                    raise SwervApiError(f"SWERV API error on {path} ({resp.status}){suffix}")
                 try:
                     return await resp.json(content_type=None)
                 except (aiohttp.ContentTypeError, ValueError) as err:

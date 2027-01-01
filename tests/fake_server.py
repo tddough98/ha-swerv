@@ -65,6 +65,7 @@ class FakeSwervServer:
         self.password_logins = 0
         self.refresh_calls = 0
         self.status_calls = 0
+        self.telemetry_calls = 0
         self.fail_password_status: int | None = None
         self.fail_password_body: dict[str, Any] | None = None
         self.malform_login_response = False
@@ -105,6 +106,7 @@ class FakeSwervServer:
             "test-device-id": default_telemetry_data("test-device-id")
         }
         self.telemetry_error_by_device: dict[str, int] = {}
+        self.telemetry_error_body_by_device: dict[str, Any] = {}
 
         self.runner: web.AppRunner | None = None
         self.base_url = ""
@@ -205,11 +207,17 @@ class FakeSwervServer:
     async def handle_telemetry(self, request: web.Request) -> web.Response:
         if (err := self._check_auth(request)) is not None:
             return err
+        self.telemetry_calls += 1
         body = await request.json()
         device_id = body["golioth_device_id"]
         if device_id in self.telemetry_error_by_device:
+            err_body = self.telemetry_error_body_by_device.get(
+                device_id, {"error": "device_error"}
+            )
+            if isinstance(err_body, str):
+                return web.Response(text=err_body, status=self.telemetry_error_by_device[device_id])
             return web.json_response(
-                {"error": "device_error"},
+                err_body,
                 status=self.telemetry_error_by_device[device_id],
             )
         payload = self.telemetry_by_device.get(device_id)

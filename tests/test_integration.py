@@ -349,13 +349,19 @@ async def test_multidevice_403_and_missing_status_and_dynamic_add_remove(
     assert hass.states.get("fan.room_one").state == STATE_ON
     assert hass.states.get("fan.room_two").state == STATE_ON
 
-    # Single-device 403 does not trigger reauth and isolates failure after 3 attempts.
+    # Single-device 403 does not trigger reauth and isolates telemetry failure after 3 attempts.
     server.telemetry_error_by_device["dev-1"] = 403
-    for _ in range(3):
+    for attempt in range(3):
+        if attempt == 2:
+            # Advance past per-device backoff for the 3rd attempt.
+            coordinator._telemetry_next_attempt_mono["dev-1"] = 0.0  # noqa: SLF001
         await coordinator.async_refresh()
         await hass.async_block_till_done()
-    assert hass.states.get("fan.room_one").state == STATE_UNAVAILABLE
+    # Fan stays controllable (unknown state, not unavailable) while status confirms online=True; sensors go unavailable.
+    assert hass.states.get("fan.room_one").state == STATE_UNKNOWN
+    assert hass.states.get("sensor.room_one_co2").state == STATE_UNAVAILABLE
     assert hass.states.get("fan.room_two").state == STATE_ON
+    assert hass.states.get("sensor.room_two_co2").state == "760"
     assert len(hass.config_entries.flow.async_progress_by_handler(DOMAIN)) == 0
 
     # Missing device in status response does NOT keep stale online=True.
@@ -366,6 +372,7 @@ async def test_multidevice_403_and_missing_status_and_dynamic_add_remove(
     await coordinator.async_refresh()
     await hass.async_block_till_done()
     assert hass.states.get("binary_sensor.room_one_connectivity").state == STATE_UNKNOWN
+    assert hass.states.get("fan.room_one").state == STATE_UNAVAILABLE
     assert hass.states.get("binary_sensor.room_two_connectivity").state == STATE_ON
 
     # Removed device can be deleted; active device cannot.
@@ -403,7 +410,7 @@ async def test_unknown_mode_still_allows_turn_off_and_command_errors(
         )
     server.set_state_status = None
 
-    # Stale telemetry timestamp marks fan unavailable while connectivity stays online.
+    # Stale telemetry timestamp marks sensors unavailable while online fan stays controllable.
     config_entry.runtime_data._pending_commands.clear()  # noqa: SLF001
     old_ts = (datetime.now(timezone.utc) - timedelta(minutes=20)).isoformat()
     server.telemetry_by_device["test-device-id"] = default_telemetry_data(
@@ -411,5 +418,79 @@ async def test_unknown_mode_still_allows_turn_off_and_command_errors(
     )
     await config_entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
-    assert hass.states.get("fan.bedroom_swerv").state == STATE_UNAVAILABLE
+    assert hass.states.get("sensor.bedroom_swerv_co2").state == STATE_UNAVAILABLE
+    assert hass.states.get("fan.bedroom_swerv").state == STATE_ON
     assert hass.states.get("binary_sensor.bedroom_swerv_connectivity").state == STATE_ON
+
+
+async def test_telemetry_502_degraded_mode_online_allows_control_and_diagnostics(
+    hass: HomeAssistant, server: FakeSwervServer, config_entry: MockConfigEntry
+) -> None:
+    server.telemetry_error_by_device["test-device-id"] = 502
+    server.telemetry_error_body_by_device["test-device-id"] = {"error": "golioth bad gateway"}
+    await _setup_integration(hass, server, config_entry)
+    coordinator = config_entry.runtime_data
+
+    assert hass.states.get("binary_sensor.bedroom_swerv_connectivity").state == STATE_ON
+    assert hass.states.get("fan.bedroom_swerv").state == STATE_UNKNOWN
+
+    # Attempt 2 enters backoff; attempt 3 (while backed off) skips telemetry call.
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    calls_after_second = server.telemetry_calls
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert server.telemetry_calls == calls_after_second
+
+    # Fan command still reaches set-device-state and clears telemetry backoff.
+    await hass.services.async_call(
+        "fan",
+        "turn_on",
+        {"entity_id": "fan.bedroom_swerv", "preset_mode": PRESET_ERV, "percentage": 60},
+        blocking=True,
+    )
+    assert server.set_state_history[-1] == {
+        "golioth_device_id": "test-device-id",
+        "mode": MODE_ERV,
+        "speed": 60,
+    }
+    assert "test-device-id" not in coordinator._telemetry_next_attempt_mono  # noqa: SLF001
+
+    # Third failure after backoff reset marks sensors unavailable; diagnostics records error.
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.bedroom_swerv_co2").state == STATE_UNAVAILABLE
+    diag = await async_get_config_entry_diagnostics(hass, config_entry)
+    dev_diag = diag["devices"][0]
+    assert dev_diag["online"] is True
+    assert dev_diag["consecutive_telemetry_failures"] == 3
+    assert "golioth bad gateway" in dev_diag["last_telemetry_error"]
+    assert "last_seen_offline" in dev_diag
+
+    # Recovery clears error and backoff and restores telemetry sensors.
+    server.telemetry_error_by_device.pop("test-device-id")
+    server.telemetry_by_device["test-device-id"] = default_telemetry_data(
+        "test-device-id", timestamp=_fresh_ts()
+    )
+    coordinator._telemetry_next_attempt_mono["test-device-id"] = 0.0  # noqa: SLF001
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.bedroom_swerv_co2").state == "760"
+    assert coordinator.get_consecutive_failures("test-device-id") == 0
+    assert coordinator.get_last_telemetry_error("test-device-id") is None
+
+
+async def test_telemetry_502_with_offline_status_marks_fan_unavailable(
+    hass: HomeAssistant, server: FakeSwervServer, config_entry: MockConfigEntry
+) -> None:
+    server.telemetry_error_by_device["test-device-id"] = 502
+    server.statuses[0]["online"] = False
+    server.statuses[0]["last_seen_offline"] = "2026-12-31T23:15:00Z"
+    await _setup_integration(hass, server, config_entry)
+
+    assert hass.states.get("binary_sensor.bedroom_swerv_connectivity").state == STATE_OFF
+    assert hass.states.get("fan.bedroom_swerv").state == STATE_UNAVAILABLE
+    assert hass.states.get("sensor.bedroom_swerv_co2").state == STATE_UNAVAILABLE
+    diag = await async_get_config_entry_diagnostics(hass, config_entry)
+    assert diag["devices"][0]["online"] is False
+    assert diag["devices"][0]["last_seen_offline"] == "2026-12-31T23:15:00+00:00"

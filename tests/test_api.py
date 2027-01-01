@@ -265,3 +265,31 @@ async def test_set_device_state_rejects_invalid_mode(server: FakeSwervServer) ->
         )
         with pytest.raises(ValueError, match="Unsupported SWERV mode"):
             await client.async_set_device_state("test-device-id", 99, 50)
+
+
+async def test_error_detail_extracted_from_502_body(server: FakeSwervServer) -> None:
+    async with aiohttp.ClientSession() as session:
+        client = SwervApiClient(
+            session,
+            "user@example.com",
+            "secret",
+            base_url=server.base_url,
+            api_key="test-publishable-key",
+        )
+        await client.async_login()
+
+        server.telemetry_error_by_device["test-device-id"] = 502
+        server.telemetry_error_body_by_device["test-device-id"] = {
+            "error": "upstream golioth timeout"
+        }
+        with pytest.raises(SwervConnectionError, match=r"502.*upstream golioth timeout"):
+            await client.async_get_telemetry("test-device-id")
+
+        long_text = "Bad gateway\n   from edge   " + ("x" * 300)
+        server.telemetry_error_body_by_device["test-device-id"] = long_text
+        with pytest.raises(SwervConnectionError) as exc_info:
+            await client.async_get_telemetry("test-device-id")
+        msg = str(exc_info.value)
+        assert "(502): Bad gateway from edge " in msg
+        assert msg.endswith("...")
+        assert len(msg.split(": ", 1)[1]) <= 160

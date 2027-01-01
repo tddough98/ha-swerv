@@ -26,6 +26,7 @@ from .const import (
     DEVICE_LIST_REFRESH_SECONDS,
     DOMAIN,
     MAX_CONSECUTIVE_FAILURES,
+    MAX_TELEMETRY_BACKOFF_SECONDS,
     MODE_INT_TO_PRESET,
     PENDING_COMMAND_TTL_SECONDS,
     POST_COMMAND_FINAL_REFRESH_DELAY,
@@ -70,11 +71,22 @@ class SwervDataUpdateCoordinator(DataUpdateCoordinator[dict[str, SwervDeviceStat
         self._raw_statuses: dict[str, SwervDeviceStatus] = {}
         self._raw_telemetry: dict[str, SwervTelemetry] = {}
         self._consecutive_failures: dict[str, int] = {}
+        self._last_telemetry_errors: dict[str, str] = {}
+        self._telemetry_next_attempt_mono: dict[str, float] = {}
         self._pending_commands: dict[str, tuple[float, int, int]] = {}
         self._device_locks: dict[str, asyncio.Lock] = {}
         self._delayed_refresh_tasks: dict[str, list[asyncio.TimerHandle]] = {}
         self._last_device_list_refresh: float = 0.0
         self._last_status_refresh: float = 0.0
+        self._poll_interval_seconds = poll_interval_seconds
+
+    def get_consecutive_failures(self, golioth_device_id: str) -> int:
+        """Return consecutive telemetry fetch failures for a device."""
+        return self._consecutive_failures.get(golioth_device_id, 0)
+
+    def get_last_telemetry_error(self, golioth_device_id: str) -> str | None:
+        """Return the last telemetry error message for a device, if any."""
+        return self._last_telemetry_errors.get(golioth_device_id)
 
     def _get_device_lock(self, golioth_device_id: str) -> asyncio.Lock:
         lock = self._device_locks.get(golioth_device_id)
@@ -88,6 +100,8 @@ class SwervDataUpdateCoordinator(DataUpdateCoordinator[dict[str, SwervDeviceStat
             self._raw_statuses,
             self._raw_telemetry,
             self._consecutive_failures,
+            self._last_telemetry_errors,
+            self._telemetry_next_attempt_mono,
             self._pending_commands,
             self._device_locks,
         ):
@@ -173,10 +187,15 @@ class SwervDataUpdateCoordinator(DataUpdateCoordinator[dict[str, SwervDeviceStat
                 self._raw_statuses = await self.client.async_get_devices_status()
                 self._last_status_refresh = now_mono
 
+            to_poll = [
+                device
+                for device in self._devices
+                if now_mono >= self._telemetry_next_attempt_mono.get(device.golioth_device_id, 0.0)
+            ]
             telemetry_results = await asyncio.gather(
                 *(
                     self.client.async_get_telemetry(device.golioth_device_id)
-                    for device in self._devices
+                    for device in to_poll
                 ),
                 return_exceptions=True,
             )
@@ -188,7 +207,7 @@ class SwervDataUpdateCoordinator(DataUpdateCoordinator[dict[str, SwervDeviceStat
         successes = 0
         last_error: BaseException | None = None
 
-        for device, telemetry_result in zip(self._devices, telemetry_results, strict=True):
+        for device, telemetry_result in zip(to_poll, telemetry_results, strict=True):
             device_id = device.golioth_device_id
             if isinstance(telemetry_result, SwervAuthError):
                 raise ConfigEntryAuthFailed(str(telemetry_result)) from telemetry_result
@@ -196,20 +215,47 @@ class SwervDataUpdateCoordinator(DataUpdateCoordinator[dict[str, SwervDeviceStat
                 last_error = telemetry_result
                 failures = self._consecutive_failures.get(device_id, 0) + 1
                 self._consecutive_failures[device_id] = failures
+                self._last_telemetry_errors[device_id] = str(telemetry_result)
                 if failures >= MAX_CONSECUTIVE_FAILURES:
                     self._raw_telemetry.pop(device_id, None)
-                _LOGGER.debug(
-                    "Failed to fetch telemetry for SWERV device %s (attempt %d): %s",
-                    device_id,
-                    failures,
-                    telemetry_result,
-                )
+                if failures >= 2:
+                    backoff = min(
+                        MAX_TELEMETRY_BACKOFF_SECONDS,
+                        self._poll_interval_seconds * (2 ** (failures - 1)),
+                    )
+                    self._telemetry_next_attempt_mono[device_id] = now_mono + backoff
+                if failures == 1:
+                    _LOGGER.warning(
+                        "Failed to fetch telemetry for SWERV device %s (attempt %d): %s",
+                        device_id,
+                        failures,
+                        telemetry_result,
+                    )
+                else:
+                    _LOGGER.debug(
+                        "Failed to fetch telemetry for SWERV device %s (attempt %d): %s",
+                        device_id,
+                        failures,
+                        telemetry_result,
+                    )
             else:
                 successes += 1
+                prev_failures = self._consecutive_failures.get(device_id, 0)
                 self._consecutive_failures[device_id] = 0
+                self._last_telemetry_errors.pop(device_id, None)
+                self._telemetry_next_attempt_mono.pop(device_id, None)
                 self._raw_telemetry[device_id] = telemetry_result
+                if prev_failures > 0:
+                    _LOGGER.info(
+                        "Telemetry recovered for SWERV device %s after %d failed attempts",
+                        device_id,
+                        prev_failures,
+                    )
 
-        if successes == 0 and last_error is not None:
+        has_status = any(
+            device.golioth_device_id in self._raw_statuses for device in self._devices
+        )
+        if successes == 0 and last_error is not None and not has_status and not self._raw_telemetry:
             raise UpdateFailed(f"Failed to fetch SWERV telemetry: {last_error}") from last_error
 
         return self._build_snapshot(now_mono=time.monotonic(), now_utc=datetime.now(timezone.utc))
@@ -252,6 +298,7 @@ class SwervDataUpdateCoordinator(DataUpdateCoordinator[dict[str, SwervDeviceStat
                     applied_speed = max(0, min(100, maybe_speed))
 
             now_mono = time.monotonic()
+            self._telemetry_next_attempt_mono.pop(golioth_device_id, None)
             self._pending_commands[golioth_device_id] = (
                 now_mono,
                 applied_mode,
